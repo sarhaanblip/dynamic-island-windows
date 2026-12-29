@@ -48,7 +48,7 @@ ChatGPT and Antigravity show a light too, but only as a guess from their CPU use
 - A reply from the island reaches Claude marked as an automatic message. For normal answers that makes no difference. For risky steps Claude may still ask you to confirm in its own window. The Allow / Deny card and the button questions are official approvals and always count.
 - The island listens on `127.0.0.1:47823`, for this PC only, and refuses requests from web pages. Any other program you run could talk to it, as it could to any local tool.
 - Nothing is collected or uploaded. The only thing it ever contacts is [lrclib.net](https://lrclib.net), and only if you turn on lyrics: it sends the title and the artist.
-- It uses about 140 MB of memory and 4 to 5% of one core (measured on a 2015 laptop) while a light pulses, less when idle.
+- It uses about 140 MB of memory and 5% of one core while a light pulses (measured on an older laptop), less when idle.
 
 ## Connect your own tool
 

@@ -101,28 +101,6 @@ class Stage:
             p.drawPixmap(QPointF(0, 0), pm); p.restore(); p.setOpacity(1)
 
 
-def tunnel(p, W, H, t):
-    """The same train, in a tunnel: arches and red lamps rush at the viewer."""
-    p.save(); p.setClipRect(QRectF(0, 0, W, H)); p.setRenderHint(QPainter.Antialiasing)
-    p.fillRect(QRectF(0, 0, W, H), QColor('#0b0405'))
-    c, big = QPointF(W * 0.5, H * 0.56), max(W, H)
-    glow = QRadialGradient(c, big * 0.4); glow.setColorAt(0, QColor(255, 120, 70, 120)); glow.setColorAt(0.15, QColor(190, 40, 26, 80)); glow.setColorAt(1, QColor(120, 20, 16, 0))
-    p.fillRect(QRectF(0, 0, W, H), glow)
-    far = [k - (t * 5) % 1 for k in range(14, 0, -1)]
-    for k, d in zip(range(14, 0, -1), far):
-        if d < 0.18:
-            continue
-        r, near = big * 0.34 / d, max(0.0, 1 - d / 13)
-        p.setBrush(Qt.NoBrush); p.setPen(QPen(QColor(int(20 + 105 * near), int(8 + 18 * near), int(9 + 14 * near)), big * 0.02 / d)); p.drawEllipse(c, r, r * 0.92)
-        if (k + int(t * 5)) % 3 == 0:
-            for side in (-1, 1):
-                lamp = QPointF(c.x() + side * r * 0.8, c.y() - r * 0.42)
-                g = QRadialGradient(lamp, big * 0.075 / d); g.setColorAt(0, QColor(255, 214, 176)); g.setColorAt(0.25, QColor(255, 90, 58, 220)); g.setColorAt(1, QColor(255, 60, 40, 0))
-                p.setPen(Qt.NoPen); p.setBrush(g); p.drawEllipse(lamp, big * 0.075 / d, big * 0.075 / d)
-    p.setPen(Qt.NoPen); p.setBrush(QColor('#ffd9b4')); p.drawEllipse(c, big * 0.014, big * 0.013)
-    p.restore()
-
-
 LOOKS = {  # sky from top to bottom, sun, its glow, three rows of hills, the ground
     'evening': (('#4d0f10', '#8e1d17', '#e2492a', '#ff8a4c', '#5a1511'), '#ffe3c4', (255, 150, 90), ('#c23a24', '#86211a', '#3b0d0d'), (9, 3, 4)),
     'winter': (('#cfc4b6', '#e0d5c6', '#efe3d3', '#fbeedd', '#d9cab9'), '#d4301f', (255, 190, 160), ('#dccbb9', '#bfa793', '#6e4a40'), (58, 30, 26))}
