@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+backup/
+reel/
+island_log.txt
+autostart.bat
