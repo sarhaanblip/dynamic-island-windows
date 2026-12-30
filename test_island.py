@@ -325,7 +325,7 @@ q = 'The video is ready.\n\n| Take | Score |\n|---|---|\n| 1 | 64 |\n| 2 | 71 |\
 c = stop(q); hook('PostToolUse', sid='dddddddd1'); spin(0.5)  # late news must not turn the red light off
 assert state('dddddddd') == 'attention' and pings and w.cur['title'] == 'Claude asks you' and w.mode == 'notif' and c.is_alive(); shot('reply_ping')
 w.cur = None; w.refresh(); spin(1.4); assert w.mode == 'live'; shot('reply_live')
-w.click(w.r.center()); spin(0.9); assert w.mode == 'chat' and box.src == 'claude:dddddddd' and box.where.text() == 'video'; both('reply_chat')
+w.click(w.r.center()); spin(0.9); assert w.mode == 'chat' and box.src == 'claude:dddddddd' and box.where.text() == 'video'; h = box.h; box.measure(); assert box.h == h, 'the first chat opens as high as its text needs'; both('reply_chat')
 assert box.talk.msgs == [['me', 'Render both takes and score them.'], ['ai', q]], 'the real chat, not a new one'
 
 # the reply goes to the same chat; the window stays and shows what Claude does with it, then the answer

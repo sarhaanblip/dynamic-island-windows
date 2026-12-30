@@ -289,7 +289,7 @@ class ChatBox(QWidget):
 
     def measure(self):
         """Only a few heights, so the island doesn't wobble with every line."""
-        self.view.document().setTextWidth(self.view.viewport().width())
+        self.view.document().setTextWidth(self.view.viewport().width() if self.isVisible() else self.width())  # never shown yet: the view has no size of its own
         tall = self.view.document().size().height() + self.field.height() - 37
         h = 240 if tall < 105 else 330 if tall < 195 else 430
         if h != self.h:

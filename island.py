@@ -1081,7 +1081,7 @@ class Island(QWidget):
             t.load()
             if st == 'done':
                 self.ai.set(src, 'idle')
-        self.box.switch(src)
+        self._place_box(); self.box.switch(src)  # its width first: that decides how high the text gets
         if not self.chatting:
             self.back = u32.GetForegroundWindow()
         self.chatting, self.peek = True, False
