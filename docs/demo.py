@@ -1,5 +1,5 @@
 """Draws the README's demo.gif: the island's real code, frame by frame, on a clock of its own.   python docs/demo.py   (needs ffmpeg)"""
-import math, random, subprocess, sys, time
+import math, random, struct, subprocess, sys, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -28,7 +28,7 @@ class Stage:
     """The real island window, kept off the screen. Time only passes in step()."""
     def __init__(self):
         self.ai = I.AI(); self.w = w = I.Island(self.ai)
-        w.sound, w.looking, w.jump, w.lyrics_on = False, (lambda: False), (lambda name: None), False
+        w.sound, w.looking, w.jump, w.lyrics_on = False, (lambda src: False), (lambda who: None), False
         w.cfg = type('Cfg', (), {'setValue': lambda *a: None})()
         w.dock, w.anchor = 'top', w.screen().geometry().center(); w.anchor.setY(0); w.place(); w.r = w.target('idle')
         w.setAttribute(Qt.WA_DontShowOnScreen); w.box.setAttribute(Qt.WA_DontShowOnScreen)
@@ -73,7 +73,7 @@ class Stage:
     def music(self, pos=30.0, lyrics=()):
         cover = QImage(256, 256, QImage.Format.Format_RGB32); p = QPainter(cover); film(p, 256, 256, 0, sun=(0.5, 0.45), size=0.26); p.end()
         art = QBuffer(); art.open(QBuffer.OpenModeFlag.WriteOnly); cover.save(art, 'PNG')
-        self.w.on_media({'title': 'Night Train', 'artist': 'The Commuters', 'app': 'Music player', 'playing': True, 'pos': pos, 'dur': 214.0, 'art': bytes(art.data()), 'session': None})
+        self.w.on_media({'title': 'Night Train', 'artist': 'The Commuters', 'app': 'Music player', 'playing': True, 'pos': pos, 'dur': 214.0, 'art': bytes(art.data())})
         if lyrics:
             self.w.lyrics_on = True; self.w.on_lyrics(('Night Train', 'The Commuters'), list(lyrics)); self.w.refresh(); self.w._timers()
 
@@ -236,6 +236,28 @@ def features(out, W=1600, H=900, z=1.75):
         p.save(); p.setClipRect(QRectF(x, y, w, h)); p.translate(x, y); film(p, w, h, 3.0 + i, look=look, **({'sun': (0.16, 0.5)} if look == 'winter' else {'sun': (0.8, 0.5)}))
         s.draw(p, w / 2, 0, z); p.restore(); s.w.hide()
     p.end(); img.save(str(out))
+
+
+def icon(out, sizes=(256, 64, 48, 32, 24, 16)):
+    """The desktop icon: the island with its red light on."""
+    pics = []
+    for n in sizes:
+        img = QImage(n, n, QImage.Format_ARGB32); img.fill(0)
+        p = QPainter(img); p.setRenderHint(QPainter.Antialiasing); p.scale(n / 256, n / 256); p.setPen(Qt.NoPen)
+        g = QLinearGradient(0, 0, 0, 256); g.setColorAt(0, QColor('#b3261e')); g.setColorAt(1, QColor('#3a0a0c'))
+        p.setBrush(g); p.drawRoundedRect(QRectF(8, 8, 240, 240), 58, 58)
+        p.setBrush(QColor(0, 0, 0)); p.drawRoundedRect(QRectF(34, 84, 188, 88), 44, 44)
+        for x, col in ((82, '#ff5f57'), (128, '#5a5a62'), (174, '#5a5a62')) if n > 32 else ((82, '#ff5f57'),):
+            if x == 82:
+                I.draw_dot(p, QPointF(x, 128), 17 if n > 32 else 24, col)
+            else:
+                p.setPen(Qt.NoPen); p.setBrush(QColor(col)); p.drawEllipse(QPointF(x, 128), 15, 15)
+        p.end()
+        buf = QBuffer(); buf.open(QBuffer.WriteOnly); img.save(buf, 'PNG'); pics.append(bytes(buf.data()))
+    at, head = 6 + 16 * len(sizes), struct.pack('<HHH', 0, 1, len(sizes))
+    for n, b in zip(sizes, pics):
+        head += struct.pack('<BBBBHHII', n % 256, n % 256, 0, 0, 1, 32, len(b), at); at += len(b)
+    Path(out).write_bytes(head + b''.join(pics))
 
 
 if __name__ == '__main__':

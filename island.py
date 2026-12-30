@@ -1,21 +1,22 @@
 """Dynamic Island for Windows + AI status traffic lights.
 
 Run:  pythonw island.py        Self-check:  python island.py --selftest
-Claude Code reports through hooks (tray icon > Connect Claude Code), see claude_link.py.
-Other tools can use GET http://127.0.0.1:47823/set/<source>/<working|attention|done|idle|end>
+AI agents report through their hooks, which the island adds by itself: claude_link.py for Claude Code, agents.py for the others.
+Anything else can use GET http://127.0.0.1:47823/set/<source>/<working|attention|done|idle|end>
 """
-import sys, os, re, json, time, math, asyncio, faulthandler, threading, select, socket, winreg, winsound, ctypes, ctypes.wintypes as wt
+import sys, os, re, json, time, math, asyncio, faulthandler, threading, select, socket, urllib.request, winreg, winsound, ctypes, ctypes.wintypes as wt
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-import claude_link, extras
+import agents, claude_link, extras
 from claude_link import PORT, QUESTION_TOOLS
 
 PRI = {'idle': 0, 'done': 1, 'working': 2, 'attention': 3}
 COL_HEX = {'attention': '#ff5f57', 'working': '#febc2e', 'done': '#28c840'}
-NAMES = {'claude': 'Claude', 'chatgpt': 'ChatGPT', 'antigravity': 'Antigravity'}
-HEUR_APPS = {'chatgpt': 'chatgpt.exe', 'antigravity': 'antigravity.exe'}  # apps with no hooks: CPU guess
+NAMES = {'chatgpt': 'ChatGPT', **{key: a.name for key, a in agents.AGENTS.items()}}
+HEUR_APPS = {'chatgpt': 'chatgpt.exe', 'antigravity': 'antigravity.exe'}  # a guess from the CPU until their hooks speak up
+HOOKED = {'chatgpt': 'codex', 'antigravity': 'antigravity'}  # app -> the agent in it that has hooks
 ASK_WORDS = re.compile(r'approv|permission|review|confirm|waiting|input|accept|allow', re.I)
 
 
@@ -54,10 +55,10 @@ class AIState:
         return sorted(([k] + v[:4] for k, v in out.items()), key=lambda r: -PRI[r[1]])
 
     def ack(self, key, now=None):
-        """User switched to that AI's window: its green 'done' goes back to grey."""
+        """User switched to the window of that AI, or of one chat: its green 'done' goes back to grey."""
         now = now or time.time()
         for s, v in self.src.items():
-            if s.split(':')[0] == key and v[0] == 'done' and now - v[2] > 2:
+            if key in (s, s.split(':')[0]) and v[0] == 'done' and now - v[2] > 2:
                 v[0], v[2] = 'idle', now
 
     def expire(self, now=None):
@@ -65,10 +66,10 @@ class AIState:
         for s, v in list(self.src.items()):
             if v[0] == 'done' and now - v[1] > 600:
                 v[0] = 'idle'
-            # a Claude window that was killed sends no hook, so its light times out
-            elif v[0] == 'working' and s.startswith('claude') and now - v[1] > 1800:
+            # an agent that was killed sends no hook, so its light times out
+            elif v[0] == 'working' and ':' in s and now - v[1] > 1800:
                 v[0] = 'idle'
-            elif v[0] == 'idle' and s.startswith('claude') and now - v[1] > 7200:
+            elif v[0] == 'idle' and ':' in s and now - v[1] > 7200:
                 del self.src[s]
 
     def top(self):
@@ -162,7 +163,7 @@ def autostart(on=None):
 
 
 if __name__ == '__main__' and len(sys.argv) > 1:
-    {'--selftest': selftest, '--autostart': lambda: autostart(True), '--connect': claude_link.connect}[sys.argv[1]]()
+    {'--selftest': selftest, '--autostart': lambda: autostart(True)}[sys.argv[1]]()
     sys.exit()
 
 import psutil
@@ -182,9 +183,14 @@ from chatbox import ChatBox, Talk, plain, shimmer
 
 u32 = ctypes.windll.user32
 u32.GetForegroundWindow.restype = wt.HWND
-# windows that count as "looking at" each AI (Claude Code also runs in terminals/editors)
-FOCUS_APPS = {'claude': {'claude.exe', 'windowsterminal.exe', 'code.exe', 'cursor.exe'},
-              'chatgpt': {'chatgpt.exe'}, 'antigravity': {'antigravity.exe'}}
+FOCUS_APPS = {'claude': {'code.exe', 'cursor.exe'}, 'codex': {'chatgpt.exe'}}  # where an agent often runs, besides a program of its own name
+HOSTS = {}  # chat -> (the programs its agent runs in, True if a script runs it and nobody chats with it)
+
+
+def homes(src):
+    """The programs whose window can show this chat, the certain ones first."""
+    who = src.split(':')[0]
+    return HOSTS.get(src, (set(), False))[0], FOCUS_APPS.get(who, set()) | {who + '.exe', 'windowsterminal.exe'}
 
 
 def foreground_exe():
@@ -223,16 +229,17 @@ class Bridge(QObject):
     media = Signal(object)
     ai = Signal(str, str, str)
     ask = Signal(object)             # an Ask that needs a click
-    ask_over = Signal(object, bool)  # it ended without one; True = answered in Claude's own window
-    stop = Signal(object)            # a Stop: Claude finished its turn and takes a reply
+    ask_over = Signal(object, bool)  # it ended without one; True = answered in the agent's own window
+    stop = Signal(object)            # a Stop: an agent finished its turn and takes a reply
     stop_over = Signal(object)       # it doesn't any more
 
 
 class Ask:
-    """Something Claude waits for. Its HTTP thread waits on .done while the card is on screen."""
+    """Something an agent waits for. Its HTTP thread waits on .done while the card is on screen."""
     def __init__(self, d, qs=None):
-        self.src = 'claude:' + str(d.get('session_id', 'x'))[:8]
+        self.src = claude_link.source(d)
         self.qs, self.answers = qs, {}  # Claude's own questions; None = a permission request
+        self.alone = bool(qs) or d['agent'] != 'claude'  # its own window shows nothing until we let go of it
         self.card = {'title': 'Has a question'} if qs else claude_link.card(d)
         self.where = str(d.get('cwd') or Path.home())
         self.card['where'] = claude_link.chat_name(d.get('transcript_path')) or self.card.get('where', '')
@@ -246,9 +253,10 @@ class Ask:
 
 
 class Stop:
-    """Claude finished its turn. Its hook waits on .done in the background; a reply wakes the same chat."""
+    """An agent finished its turn. Its hook waits on .done; a reply goes on in the same chat."""
     def __init__(self, d):
-        self.src = 'claude:' + str(d.get('session_id', 'x'))[:8]
+        self.src = claude_link.source(d)
+        self.holds = d['agent'] != 'claude'  # Claude's hook waits in the background, the others can't stop until we let go
         self.text = claude_link.visible(d.get('last_assistant_message') or '').strip()
         self.reply, self.done = '', threading.Event()
 
@@ -344,9 +352,9 @@ async def media_loop(bridge):
                     except Exception:
                         pass
                 app = s.source_app_user_model_id.split('!')[0].removesuffix('.exe')
+                PLAYER[:] = [s]
                 bridge.media.emit({'title': pr.title or 'Unknown', 'artist': pr.artist or '', 'app': app,
-                                   'playing': playing, 'pos': max(0, min(pos, dur)), 'dur': dur,
-                                   'art': art, 'session': s})
+                                   'playing': playing, 'pos': max(0, min(pos, dur)), 'dur': dur, 'art': art})
         except Exception:
             pass
         await asyncio.sleep(0.5)
@@ -354,13 +362,14 @@ async def media_loop(bridge):
 
 LOOP = asyncio.new_event_loop()
 STATE_REF = []  # the AIState, for the /status debug endpoint
-RECORDS = {}    # Claude source -> (its folder, its record of the chat on disk)
+RECORDS = {}    # chat -> (its folder, its record of the chat: a file, or what the island heard itself)
+PLAYER = []     # the media session; it never leaves this loop's thread, Windows wants it freed where it was made
 
 
-def media_cmd(session, name):
+def media_cmd(name):
     async def go():
         try:
-            await getattr(session, name)()
+            await getattr(PLAYER[0], name)()
         except Exception:
             pass
     LOOP.call_soon_threadsafe(lambda: asyncio.ensure_future(go()))
@@ -386,7 +395,7 @@ def http_handler(bridge):
                     and h.get('Sec-Fetch-Site', 'none') == 'none')
 
         def gone(self):
-            """Claude Code hung up: the question was answered in its own window, or it was closed."""
+            """The agent hung up: the question was answered in its own window, or it was closed."""
             try:
                 return bool(select.select([self.connection], [], [], 0)[0]
                             and not self.connection.recv(1, socket.MSG_PEEK))
@@ -398,6 +407,9 @@ def http_handler(bridge):
                 return self.reply(403)
             if self.path == '/status':  # debug: what the lights currently know
                 return self.reply(200, json.dumps(STATE_REF[0].src if STATE_REF else {}).encode())
+            if self.path == '/here':  # somebody started the island a second time
+                bridge.notif.emit({'app': 'Dynamic Island', 'title': "I'm already here", 'body': 'My settings: right-click my icon near the clock', 'icon': None})
+                return self.reply(200)
             p = self.path.strip('/').split('/')
             ok = (len(p) == 3 and p[0] == 'set' and re.fullmatch(r'[\w:.-]{1,40}', p[1])
                   and (p[2] in PRI or p[2] == 'end'))
@@ -417,33 +429,45 @@ def http_handler(bridge):
                 return self.reply(400)
             if not isinstance(d, dict):
                 return self.reply(400)
+            m = re.fullmatch(r'/agent/([a-z0-9-]{1,20})/(hook|stop|permission)', self.path)
+            who, kind = m.groups() if m else ('claude', self.path[1:])
+            if who != 'claude':
+                d = agents.translate(who, d)
+            d['agent'], src = who, claude_link.source({**d, 'agent': who})
             if d.get('session_id'):
-                RECORDS['claude:' + str(d['session_id'])[:8]] = str(d.get('cwd') or Path.home()), str(d.get('transcript_path') or '')
-            if self.path == '/hook':
-                ev = claude_link.read_event(d)
+                RECORDS[src] = str(d.get('cwd') or Path.home()), str(d.get('transcript_path') or '') if who == 'claude' else agents.LOG.setdefault(src, [])
+                if src not in HOSTS:
+                    HOSTS[src] = extras.host(self.client_address[1], who)
+            quiet = b'' if who == 'claude' else agents.reply(who, '')
+            if kind == 'hook' or (kind == 'stop' and who != 'claude' and HOSTS.get(src, (0, 0))[1]):
+                ev, last = claude_link.read_event(d), claude_link.asks(d.get('last_assistant_message'))
+                if ev and ev[1] == 'done' and who != 'claude':  # this one can't take a reply
+                    ev = (src, 'idle', '') if HOSTS.get(src, (0, 0))[1] else (src, 'attention', last) if last else ev
                 if ev:
                     bridge.ai.emit(*ev)
-                self.reply(200)
-            elif self.path == '/permission':
+                self.reply(200, quiet)
+            elif kind == 'permission':
                 # questions and plans need a real answer, so they are never Allow / Deny
                 self.wait(None if d.get('tool_name') in QUESTION_TOOLS else Ask(d), d)
-            elif self.path == '/question':
+            elif kind == 'question':
                 qs = claude_link.questions(d.get('tool_input'))
                 self.wait(Ask(d, qs) if qs else None, d)
-            elif self.path == '/stop':
+            elif kind == 'stop':
                 stop = Stop(d)
                 bridge.stop.emit(stop)
                 while not stop.done.wait(0.5):
                     if self.gone():
                         return bridge.stop_over.emit(stop)
-                self.reply(200, stop.reply.encode())
+                if who != 'claude':
+                    agents.hear(agents.LOG.setdefault(src, []), 'me', stop.reply)
+                self.reply(200, stop.reply.encode() if who == 'claude' else agents.reply(who, stop.reply))
             else:
                 self.reply(404)
 
         def wait(self, ask, d):
             if not ask:
-                return self.reply(200)  # no decision: Claude asks in its own window
-            end = time.monotonic() + 590  # just under the hook's own 600 s limit
+                return self.reply(200)  # no decision: the agent asks in its own window
+            end = time.monotonic() + agents.WAIT
             bridge.ask.emit(ask)
             while not ask.done.wait(0.3):
                 gone = self.gone()
@@ -501,13 +525,16 @@ class AI(QObject):
                 cpu[app] = cpu.get(app, 0) + p.cpu_percent(None)
             except psutil.Error:
                 self.procs.pop(pid, None)
+        spoke = {s.split(':')[0] for s in self.state.src if ':' in s}
         for app in HEUR_APPS:
             st = self.state.src.get(app)
+            if HOOKED[app] in spoke:
+                continue
             if app not in cpu:
                 if st:
                     self.state.set(app, 'end')
                 continue
-            # shortcut: "working" = app tree >30% of one core for 3s, "done" = <8% for 5s after; swap for real hooks if the app ever ships them
+            # shortcut: "working" = app tree >30% of one core for 3s, "done" = <8% for 5s after; its hooks take over once they run
             h = self.hi_lo.setdefault(app, [0, 0])
             c = cpu[app]
             h[0], h[1] = (h[0] + 1, 0) if c > 30 else (0, h[1] + 1 if c < 8 else 0)
@@ -521,9 +548,9 @@ class AI(QObject):
             elif cur is None:
                 self.state.set(app, 'idle')
         fg = foreground_exe()
-        for key, exes in FOCUS_APPS.items():
-            if fg in exes:
-                self.state.ack(key, now)
+        for src in self.state.src:
+            if any(fg in exes for exes in homes(src)):
+                self.state.ack(src, now)
         self.state.expire(now)
         self.changed.emit()
 
@@ -632,7 +659,7 @@ class Island(QWidget):
         self.setAcceptDrops(True)
         self.lyrics.connect(self.on_lyrics)
         self.box.leave.connect(self.close_chat); self.box.replied.connect(self.on_replied)
-        self.box.dismissed.connect(self.seen); self.box.to_claude.connect(lambda: (self.close_chat(), self.jump('Claude')))
+        self.box.dismissed.connect(self.seen); self.box.to_agent.connect(self.show_agent)
         self.box.resized.connect(lambda: self.mode == 'chat' and self._timers())
 
         ec = QEasingCurve(QEasingCurve.OutBack); ec.setOvershoot(1.15)
@@ -778,7 +805,7 @@ class Island(QWidget):
             self.clickthru = None
 
     def wanted(self):
-        """A Claude asked something that can be answered here."""
+        """An agent asked something that can be answered here."""
         return any(self.ai.state.src.get(src, [''])[0] == 'attention' for src in self.stops)
 
     def seen(self, src):
@@ -789,11 +816,13 @@ class Island(QWidget):
         """Twice a second: the slow things nobody tells us about."""
         self._fullscreen()
         now = time.monotonic()
-        if self.wanted() and self.looking():
-            for src, stop in self.stops.items():
-                if now - stop.t > 5 and self.ai.state.src.get(src, [''])[0] == 'attention':
-                    self.seen(src)
-        if self.asks and self.asks[0].qs and self.looking():
+        for src, stop in list(self.stops.items()):
+            there, asked = self.looking(src), self.ai.state.src.get(src, [''])[0] == 'attention'
+            if stop.holds and not (self.chatting and self.box.src == src) and (there or now - stop.t > (agents.WAIT if asked else 120)):
+                self.let_go(src)  # it can't end its turn while it waits for us
+            if there and asked and (stop.holds or now - stop.t > 5) and src in self.ai.state.src:
+                self.ai.set(src, 'idle')
+        if self.asks and self.asks[0].alone and self.looking(self.asks[0].src):
             self.release()
         if self.timer_end and self.timer_left is None and now >= self.timer_end:
             self.timer_end = None
@@ -944,6 +973,9 @@ class Island(QWidget):
             winsound.PlaySound('SystemNotification', winsound.SND_ALIAS | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
 
     def on_ai(self, src, st, detail):
+        for app, who in HOOKED.items():
+            if src.startswith(who + ':'):
+                self.ai.state.src.pop(app, None)  # it speaks for itself now
         if src in self.stops:
             if st == 'working' and time.monotonic() - self.stops[src].t < 1.5:
                 return  # late news from before it stopped
@@ -951,7 +983,7 @@ class Island(QWidget):
         if st == 'end':
             if self.chatting and self.box.src == src:
                 self.close_chat()
-            self.box.forget(src); RECORDS.pop(src, None)
+            self.box.forget(src); RECORDS.pop(src, None); HOSTS.pop(src, None); agents.LOG.pop(src, None)
         self.box.progress(src, detail if st in ('working', 'attention') else None)
         if st in ('done', 'idle') or detail.startswith('Stopped'):
             self.box.take_back(src)
@@ -959,14 +991,19 @@ class Island(QWidget):
             return  # late news from a background hook must not change the light or pop up over an open card
         self.ai.set(src, st, detail)
 
-    # --- the chat with a Claude that is open in its own window ---
+    # --- the chat with an agent that is open in its own window ---
     def on_stop(self, a):
-        """Claude finished its turn and takes a reply."""
+        """An agent finished its turn and takes a reply."""
         if a.src in self.stops:
             self.let_go(a.src)
         cwd, path = RECORDS.get(a.src) or (str(Path.home()), '')
-        t = self.box.talks.setdefault(a.src, Talk(cwd, path))
+        who, ask = label(a.src), claude_link.asks(a.text)
+        t = self.box.talks.setdefault(a.src, Talk(cwd, path, who))
         shown, mine = self.chatting and self.box.src == a.src, t.sent
+        if a.holds and not shown and not t.queued and self.looking(a.src):  # the user is there, so it doesn't have to wait for us
+            t.sent, t.step = '', None
+            a.done.set()
+            return self.ai.set(a.src, 'attention' if ask else 'done', ask)
 
         def give(words):
             a.reply = words; a.done.set()
@@ -980,11 +1017,10 @@ class Island(QWidget):
         t.sent, t.step = '', None
         t.load()
         a.t, self.stops[a.src] = time.monotonic(), a
-        ask = claude_link.asks(a.text)
         self.ai.set(a.src, 'attention' if ask else 'idle' if shown else 'done', ask, quiet=True)
         if shown:
             return self.box.show_chat()
-        self.on_notif({'app': f'Claude  ·  {t.name}', 'title': 'Claude asks you' if ask else 'Claude answered' if mine else 'Claude is done',
+        self.on_notif({'app': f'{who}  ·  {t.name}', 'title': f'{who} asks you' if ask else f'{who} answered' if mine else f'{who} is done',
                        'body': ask or plain(a.text), 'dot': COL_HEX['attention' if ask else 'done'], 'chat': a.src,
                        'stay': bool(ask or (self.film and mine))})  # the answer to a message from here shows over a film too
         if ask:
@@ -1012,13 +1048,13 @@ class Island(QWidget):
     def on_stop_over(self, a):
         if self.stops.get(a.src) is a:
             self.let_go(a.src)
-            self.ai.set(a.src, 'idle')  # no red light for a Claude that was closed
+            self.ai.set(a.src, 'idle')  # no red light for an agent that was closed
 
     def type_answer(self):
         """Answer the question on the card in the user's own words."""
         a, q = self.asks[0], self.asks[0].q
         words = '\n'.join(['**' + claude_link.visible(q['question']) + '**', ''] + ['- ' + claude_link.visible(o['label']) for o in q['options']])
-        t = self.box.talks['typed'] = Talk(a.where)
+        t = self.box.talks['typed'] = Talk(a.where, '', label(a.src))
         t.msgs, t.give = [['ai', words]], lambda said: self.answer(a, said)
         self.open_chat('typed')
 
@@ -1037,8 +1073,8 @@ class Island(QWidget):
         t = self.box.talks.get(src)
         if not t:
             if src not in RECORDS:
-                return self.jump('Claude')  # it was closed meanwhile
-            t = self.box.talks[src] = Talk(*RECORDS[src])
+                return self.jump(src)  # it was closed meanwhile
+            t = self.box.talks[src] = Talk(*RECORDS[src], label(src))
         if src != 'typed':
             st, _, _, detail = self.ai.state.src.get(src, ('idle', 0, 0, ''))
             t.step = detail if st in ('working', 'attention') and not t.give else None
@@ -1062,6 +1098,10 @@ class Island(QWidget):
             return self.refresh()
         self._next()
 
+    def show_agent(self):
+        src = self.asks[0].src if self.box.src == 'typed' and self.asks else self.box.src
+        self.close_chat(); self.jump(src)
+
     def go(self, name):
         """To the chat the light is about, or to the app's own window if that can't be answered here."""
         row = next((x for x in self.ai.state.rows() if x[0] == name), None)
@@ -1073,12 +1113,13 @@ class Island(QWidget):
             self.jump(name)
 
     # --- permission requests ---
-    def looking(self):
-        """The user is in Claude's own window already."""
-        return foreground_exe() in FOCUS_APPS['claude']
+    def looking(self, src):
+        """The user is in the agent's own window already."""
+        fg = foreground_exe()
+        return any(fg in exes for exes in homes(src))
 
     def release(self):
-        """Hand the first card back to Claude's own window, unanswered."""
+        """Hand the first card back to the agent's own window, unanswered."""
         a = self.asks[0]
         a.done.set()
         self.close_ask(a, False)
@@ -1087,9 +1128,9 @@ class Island(QWidget):
         if self.cur and self.cur.get('jump'):
             self.cur = None  # the "needs you" alert for this same question
         w = ASK['v' if self.vert else 'h'][0]
-        if a.qs and (self.looking() or any(self.question_h(q, w) > 110 for q in a.qs)):  # on screen already, or too long to fit
+        if a.alone and (self.looking(a.src) or any(self.question_h(q, w) > 110 for q in a.qs or [])):  # the user is there, or it is too long to fit
             self.ai.set(a.src, 'attention', a.card['title'], quiet=True)
-            return a.done.set()  # Claude shows its question only after we let go of it
+            return a.done.set()
         self.asks.append(a)
         self.ai.set(a.src, 'attention', a.card['title'], quiet=True)
         self.ping()
@@ -1148,10 +1189,9 @@ class Island(QWidget):
             return
         name = next((n for n, rc in self.hits.items() if rc.contains(pos)), None)
         a = self.asks[0]
-        if name == 'claude':  # no decision: Claude keeps asking in its own window
+        if name == 'claude':  # no decision: the agent keeps asking in its own window
             self.release()
-            self.jump('Claude')
-            return
+            return self.jump(a.src)
         if a.qs:
             if name == 'type':
                 self.type_answer()
@@ -1302,7 +1342,7 @@ class Island(QWidget):
         if self.mode == 'expanded':
             for name, rc in self.hits.items():
                 if rc.contains(pos):
-                    media_cmd(self.media['session'], name)
+                    media_cmd(name)
                     return
             self.expanded = False
         elif self.mode == 'notif':
@@ -1337,8 +1377,11 @@ class Island(QWidget):
             self.expanded = True
             self.refresh()
 
-    def jump(self, name):
-        extras.jump(FOCUS_APPS.get(name.lower(), ()))
+    def jump(self, who):
+        """Bring the window of a chat to the front, or of the newest chat with that agent."""
+        known = self.ai.state.src
+        src = who if ':' in who else max((s for s in known if label(s) == who), key=lambda s: known[s][1], default=who.lower())
+        any(extras.jump(exes) for exes in homes(src))
 
     # --- drawing ---
     def paintEvent(self, e):
@@ -1540,7 +1583,8 @@ class Island(QWidget):
         l, t, w, b = r.left(), r.top(), r.width(), r.bottom()
         self.hits = {}
         draw_dot(p, QPointF(l + 24, t + 25), 4.5, COL_HEX['attention'], pulse_val('attention'))
-        where = a.card['where'] or 'Claude'
+        who = label(a.src)
+        where = '  ·  '.join(([who] if a.alone else []) + ([a.card['where']] if a.card['where'] else [])) or who
         if len(self.asks) > 1:
             where += f'  ·  1 of {len(self.asks)}'
         if self.vert:
@@ -1575,7 +1619,7 @@ class Island(QWidget):
             self.button(p, 'deny', QRectF(r.right() - 14 - 116 - 8 - 90, b - 46, 90, 34), 'Deny', dark, WHITE)
             link = QRectF(l + 22, b - 40, 130, 22)
         self.hits['claude'] = link
-        text(p, link, 'Answer in Claude', 12, GRAY, align=Qt.AlignCenter if self.vert else Qt.AlignLeft | Qt.AlignVCenter)
+        text(p, link, f'Answer in {label(a.src)}', 12, GRAY, align=Qt.AlignCenter if self.vert else Qt.AlignLeft | Qt.AlignVCenter)
 
     def question_h(self, q, w):
         s = claude_link.visible(q['question'])
@@ -1600,7 +1644,7 @@ class Island(QWidget):
         self.bar(p, 'type', QRectF(l + 14, y + len(q['options']) * OPTION_H, w - 28, OPTION_H - 8), 'Type your own answer')
         link = QRectF(l + 28, r.bottom() - 34, 150, 22)
         self.hits['claude'] = link
-        text(p, link, 'Answer in Claude', 12, GRAY)
+        text(p, link, f'Answer in {label(a.src)}', 12, GRAY)
         if len(a.qs) > 1:
             text(p, QRectF(r.right() - 90, r.bottom() - 34, 64, 22), f'{len(a.answers) + 1} of {len(a.qs)}', 12, GRAY, align=Qt.AlignRight | Qt.AlignVCenter)
 
@@ -1731,6 +1775,10 @@ def main():
     try:
         srv = Server(('127.0.0.1', PORT), http_handler(bridge))
     except OSError:
+        try:
+            urllib.request.urlopen(f'http://127.0.0.1:{PORT}/here', timeout=3).close()  # the shortcut was clicked again: show where it is
+        except OSError:
+            pass
         sys.exit('Dynamic Island already running')
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 
@@ -1750,19 +1798,34 @@ def main():
 
     tray = QSystemTrayIcon(tray_icon(), app)
     menu = QMenu()
-    link = menu.addAction('Connect Claude Code'); link.setCheckable(True)
-    menu.aboutToShow.connect(lambda: link.setChecked(claude_link.connected()))
+    link = menu.addAction('Connect my AI agents'); link.setCheckable(True); link.setChecked(island.cfg.value('link', True, bool))
+    failed = {}
 
-    def toggle_link(on):
-        try:
-            claude_link.connect(on)
-            title, body = ('Claude Code connected', 'You can allow or deny from here') if on else ('Claude Code disconnected', '')
-        except Exception as e:  # unreadable settings are left alone
-            title, body = "Couldn't change Claude's settings", str(e)
+    def say(title, body=''):
         island.on_notif({'app': 'Dynamic Island', 'title': title, 'body': body, 'icon': None})
-    link.triggered.connect(toggle_link)
 
-    snd = menu.addAction('Sound when Claude needs you'); snd.setCheckable(True); snd.setChecked(island.sound)
+    def link_agents():
+        """Add the hooks to every agent on this PC that doesn't have them yet, or take them all out again."""
+        on, new = link.isChecked(), []
+        for key, a in agents.AGENTS.items():
+            if agents.connected(key) == on or (on and not agents.installed(key)):
+                continue
+            try:
+                agents.connect(key, on)
+                failed.pop(key, None); new.append(a)
+            except (ValueError, TypeError, AttributeError, OSError) as e:  # settings it can't read are left alone
+                if failed.get(key) != str(e):
+                    failed[key] = str(e); say(f"Couldn't change the settings of {a.name}", str(e))
+        if new:
+            say('Connected' if on else 'Disconnected', ', '.join(a.name for a in new))
+        for a in new:
+            if on and a.todo:
+                say(f'{a.name}: one step left', a.todo)
+    link.triggered.connect(lambda on: (island.cfg.setValue('link', on), link_agents()))
+    every = QTimer(app); every.setInterval(60_000); every.timeout.connect(lambda: link.isChecked() and link_agents()); every.start()
+    QTimer.singleShot(2000, link_agents)
+
+    snd = menu.addAction('Sound when an agent needs you'); snd.setCheckable(True); snd.setChecked(island.sound)
 
     def toggle_sound(on):
         island.sound = on; island.cfg.setValue('sound', on)
@@ -1771,8 +1834,9 @@ def main():
     song = menu.addAction('Live lyrics (looks songs up on lrclib.net)'); song.setCheckable(True); song.setChecked(island.lyrics_on)
     song.triggered.connect(island.set_lyrics)
 
-    auto = menu.addAction('Start with Windows'); auto.setCheckable(True); auto.setChecked(autostart())
-    auto.triggered.connect(lambda on: autostart(on))
+    auto = menu.addAction('Start with Windows'); auto.setCheckable(True)
+    auto.setChecked(autostart(island.cfg.value('auto', True, bool)))  # written again on every start, so it survives a moved folder
+    auto.triggered.connect(lambda on: (island.cfg.setValue('auto', on), autostart(on)))
     menu.addAction('Quit', app.quit)
     tray.setContextMenu(menu); tray.setToolTip('Dynamic Island'); tray.show()
 

@@ -26,20 +26,24 @@ QToolTip { background: #18181b; color: #f2f2f4; border: 1px solid #2c2c30; }
 
 
 class Talk:
-    """The chat with one Claude that is open in its own window."""
-    def __init__(self, cwd, path=''):
-        self.cwd, self.path, self.title = cwd, path, ''  # its folder, its record on disk, its name in Claude's window
+    """The chat with one agent that is open in its own window."""
+    def __init__(self, cwd, path='', who='Claude'):
+        self.cwd, self.path, self.who = cwd, path, who  # its folder, its record (a file, or the list the island keeps itself), the agent
+        self.title = ''     # its name in Claude's window
         self.msgs = []      # [who, words], who = me / ai
         self.last = ''      # its newest answer
-        self.give = None    # give(words) hands Claude a reply; None while it works
+        self.give = None    # give(words) hands the agent a reply; None while it works
         self.step = None    # what it is doing; None = nothing
-        self.sent, self.queued = '', False  # the newest message from here; True = Claude gets it when it stops
+        self.sent, self.queued = '', False  # the newest message from here; True = the agent gets it when it stops
         self.draft = ''
 
     def load(self):
-        """The real chat from Claude's own record, plus what was just sent from here."""
-        self.title = chat_name(self.path)
-        self.msgs = history(self.path, self.last if self.give else '')
+        """The real chat, plus what was just sent from here."""
+        if isinstance(self.path, list):
+            self.msgs = [list(m) for m in self.path[-12:]]
+        else:
+            self.title = chat_name(self.path)
+            self.msgs = history(self.path, self.last if self.give else '')
         if self.sent and (self.queued or self.sent != next((w for who, w in reversed(self.msgs) if who == 'me'), '')):
             self.msgs.append(['me', self.sent])
 
@@ -73,7 +77,7 @@ def shimmer(rect):
 
 
 class Note(QLabel):
-    """What Claude is doing right now."""
+    """What the agent is doing right now."""
     def paintEvent(self, e):
         p, box = QPainter(self), self.rect().adjusted(8, 0, -8, 0)
         p.setPen(shimmer(box))
@@ -137,11 +141,11 @@ class Field(QPlainTextEdit):
 
 
 class ChatBox(QWidget):
-    replied = Signal(str)     # Claude got a message, under this name
+    replied = Signal(str)     # an agent got a message, under this name
     dismissed = Signal(str)   # closed with the cross: seen, no answer needed
     resized = Signal()
     leave = Signal()
-    to_claude = Signal()      # show Claude's own window
+    to_agent = Signal()       # show the agent's own window
 
     def __init__(self, parent):
         super().__init__(parent, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
@@ -152,11 +156,11 @@ class ChatBox(QWidget):
             b = QPushButton(words); b.setToolTip(tip); b.setAccessibleName(tip); b.setCursor(Qt.PointingHandCursor)
             b.setAutoDefault(False); b.clicked.connect(do)
             return b
-        name = QLabel('Claude'); name.setObjectName('name')
+        self.name = QLabel(); self.name.setObjectName('name')
         self.where = QLabel()
         head = QHBoxLayout(); head.setSpacing(2)
-        head.addWidget(name); head.addWidget(self.where); head.addStretch()
-        head.addWidget(button('Open Claude', "Show Claude's own window", self.to_claude.emit))
+        head.addWidget(self.name); head.addWidget(self.where); head.addStretch()
+        self.open = button('Open', "Show its own window", self.to_agent.emit); head.addWidget(self.open)
         head.addWidget(button('✕', 'Close', lambda: (self.dismissed.emit(self.src), self.leave.emit())))
         self.view = View(); self.view.setOpenLinks(False); self.view.anchorClicked.connect(self.open_link)
         self.view.document().setDocumentMargin(8); self.view.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -181,7 +185,7 @@ class ChatBox(QWidget):
         self.show_chat()
 
     def forget(self, src):
-        """That Claude was closed, or its question is gone."""
+        """That agent was closed, or its question is gone."""
         if self.talks.pop(src, None) and self.src == src:
             self.src = ''
             self.field.clear()
@@ -190,6 +194,7 @@ class ChatBox(QWidget):
         t = self.talk
         if not t:
             return
+        self.name.setText(t.who); self.open.setText(f'Open {t.who}')
         self.where.setText(QFontMetrics(self.where.font()).elidedText(t.name, Qt.ElideMiddle, 170)); self.where.setToolTip(t.cwd)
         self.show_step()
         self.render_chat()
@@ -198,7 +203,7 @@ class ChatBox(QWidget):
         t = self.talk
         self.note.setVisible(bool(t.step)); self.note.setText((t.step or '') + ('  ·  your message is next' if t.queued else ''))
         self.field.setReadOnly(not (t.give or t.step))
-        self.field.setPlaceholderText('Reply to Claude' if t.give else 'Message Claude for when it stops' if t.step else 'Go on in Claude\'s own window')
+        self.field.setPlaceholderText(f'Reply to {t.who}' if t.give else f'Message {t.who} for when it stops' if t.step else f"Go on in {t.who}'s own window")
 
     def progress(self, src, step):
         t = self.talks.get(src)
@@ -301,6 +306,6 @@ class ChatBox(QWidget):
         return super().event(e)
 
     def left(self):
-        """A click anywhere else closes the chat; Claude keeps working."""
+        """A click anywhere else closes the chat; the agent keeps working."""
         if self.isVisible() and not self.isActiveWindow():
             self.leave.emit()

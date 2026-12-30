@@ -53,15 +53,10 @@
 
     & "$venv\python.exe" "$dir\island.py" --autostart
 
-    if (Test-Path "$HOME\.claude") {
-        try { $yes = Read-Host 'Connect it to Claude Code? This adds hooks to ~/.claude/settings.json and keeps a backup [Y/n]' }
-        catch { $yes = 'n' }  # no one there to answer
-        if ($yes -match '^\s*(y|yes)?\s*$') {
-            & "$venv\python.exe" "$dir\island.py" --connect
-            if ($LASTEXITCODE) { Write-Warning 'Claude Code was not connected. The reason is in the lines above.' }
-        }
-    }
+    & powershell -NoProfile -ExecutionPolicy Bypass -File "$dir\shortcut.ps1"
 
     Start-Process "$venv\pythonw.exe" -ArgumentList "`"$dir\island.py`"" -WorkingDirectory $dir
-    Write-Host 'Done. The island is at the top of your screen. Its settings are in the icon near the clock.'
+    Write-Host 'Done. The island is at the top of your screen, starts with Windows and has an icon on your desktop.'
+    Write-Host 'It connects to the AI agents on this PC by itself: it adds its hooks to their settings and keeps a backup of each file.'
+    Write-Host 'To switch that off, or anything else: right-click its icon near the clock.'
 }

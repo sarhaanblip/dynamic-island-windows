@@ -1,4 +1,5 @@
 """The Claude Code side of the island: reads hook events and connects/disconnects the hooks. No Qt in here.
+The other agents (agents.py) are translated into Claude Code's words first and then use the same functions.
 
 Self-check:  python claude_link.py
 """
@@ -9,6 +10,7 @@ PORT = 47823
 SETTINGS = Path.home() / '.claude' / 'settings.json'
 QUESTION_TOOLS = {'AskUserQuestion', 'ExitPlanMode'}  # these need a real answer, so they are never Allow / Deny
 SHELLS = {'Bash', 'PowerShell'}
+CURL = os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', 'curl.exe')
 
 
 # ---------------- hook event -> light + what it is doing ----------------
@@ -21,15 +23,21 @@ def server(tool):
     return tool.split('__')[1].replace('_', ' ')
 
 
+def source(d):
+    """The name of a chat inside the island."""
+    who, sid = d.get('agent', 'claude'), str(d.get('session_id') or 'x')
+    return f'{who}:{sid[:8] if who == "claude" else sid[-8:]}'  # others start their ids with the time, so only the end differs
+
+
 def doing(tool, inp):
-    """Short words for what Claude is doing right now."""
-    f = inp.get('file_path') or inp.get('notebook_path')
+    """Short words for what an agent is doing right now."""
+    f = next((inp[k] for k in ('file_path', 'notebook_path', 'path', 'Path', 'TargetFile', 'AbsolutePath') if inp.get(k)), None)
     if tool in ('Edit', 'Write', 'MultiEdit', 'NotebookEdit'):
         return f'Editing {base(f)}' if f else 'Editing'
     if tool == 'Read':
         return f'Reading {base(f)}' if f else 'Reading'
     if tool in SHELLS:
-        return ' '.join(str(inp.get('description') or inp.get('command') or 'Running a command').split())
+        return ' '.join(str(inp.get('description') or inp.get('command') or inp.get('CommandLine') or 'Running a command').split())
     if tool in ('Grep', 'Glob'):
         return 'Searching files'
     if tool in ('WebSearch', 'WebFetch'):
@@ -43,7 +51,7 @@ def doing(tool, inp):
 
 def read_event(d):
     """Hook JSON -> (source, state, detail), or None when it changes nothing."""
-    src, ev = 'claude:' + str(d.get('session_id', 'x'))[:8], d.get('hook_event_name')
+    src, ev = source(d), d.get('hook_event_name')
     tool = str(d.get('tool_name', ''))
     if ev == 'PreToolUse':
         if tool in QUESTION_TOOLS:
@@ -217,8 +225,7 @@ def wait_for_reply(url):
 def our_hooks():
     """Status events go through curl in the background: with the island closed, Windows needs 2 s to refuse a
     connection, and an http hook would make every Claude step wait for that."""
-    curl = os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', 'curl.exe')
-    status = {'type': 'command', 'command': curl, 'timeout': 5, 'async': True,
+    status = {'type': 'command', 'command': CURL, 'timeout': 5, 'async': True,
               'args': ['-s', '-m', '3', '-H', 'Content-Type: application/json', '-H', 'X-Island: 1',
                        '--data-binary', '@-', f'http://127.0.0.1:{PORT}/hook']}
     out = {ev: [{'hooks': [dict(status)]}] for ev in
@@ -242,38 +249,48 @@ def load(path):
     return json.loads(path.read_text('utf-8-sig')) if path.exists() else {}
 
 
-def connected(path=SETTINGS):
-    """All of the island's hooks are there. After an update that needs another one this is False, so the menu offers to connect."""
+def connected(path=SETTINGS, ours=our_hooks, under='hooks'):
+    """All of the island's hooks are there. After an update that needs another one this is False, so they are added again."""
     try:
-        hooks = load(path).get('hooks', {})
-        return all(g in hooks.get(ev, []) for ev, groups in our_hooks().items() for g in groups)
+        s = load(path)
+        hooks = s.get(under, {}) if under else s
+        return all(g in hooks.get(ev, []) for ev, groups in ours().items() for g in groups)
     except (ValueError, KeyError, TypeError, AttributeError, OSError):
         return False
 
 
-def connect(on=True, path=SETTINGS):
-    """Add (or remove) the island's hooks and leave everything else as it was. Raises if the file can't be read."""
-    s = load(path)
-    hooks = s.get('hooks', {})
-    for ev in list(hooks):
-        for g in hooks[ev]:
-            g['hooks'] = [h for h in g['hooks'] if not is_ours(h)]
-        hooks[ev] = [g for g in hooks[ev] if g['hooks']]
-        if not hooks[ev]:
-            del hooks[ev]
-    if on:
-        for ev, groups in our_hooks().items():
-            hooks.setdefault(ev, []).extend(groups)
-    if hooks:
-        s['hooks'] = hooks
-    else:
-        s.pop('hooks', None)
+def save(path, text):
+    """Keep a copy of the old file, then swap the new one in."""
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
         shutil.copy2(path, path.with_name(f'{path.name}.bak-island-{time.strftime("%Y%m%d-%H%M%S")}'))
     tmp = path.with_name(path.name + '.island-tmp')
-    tmp.write_text(json.dumps(s, indent=2, ensure_ascii=False) + '\n', 'utf-8')
+    tmp.write_bytes(text.encode('utf-8'))  # bytes: the file keeps its own kind of line ends
     os.replace(tmp, path)
+
+
+def connect(on=True, path=SETTINGS, ours=our_hooks, under='hooks', start=None):
+    """Add (or remove) the island's hooks and leave everything else as it was. Raises if the file can't be read.
+    under = the key that holds the hooks, None if the whole file does. start = what a new file needs besides them."""
+    s = {**(start or {}), **load(path)}
+    hooks = s.get(under, {}) if under else s
+    for ev in [ev for ev, groups in hooks.items() if isinstance(groups, list)]:
+        for g in hooks[ev]:
+            if isinstance(g, dict) and 'hooks' in g:
+                g['hooks'] = [h for h in g['hooks'] if not is_ours(h)]
+        left = [g for g in hooks[ev] if not isinstance(g, dict) or (g['hooks'] if 'hooks' in g else not is_ours(g))]
+        if left or not hooks[ev]:
+            hooks[ev] = left
+        else:
+            del hooks[ev]
+    if on:
+        for ev, groups in ours().items():
+            hooks.setdefault(ev, []).extend(groups)
+    if under and hooks:
+        s[under] = hooks
+    elif under:
+        s.pop(under, None)
+    save(path, json.dumps(s, indent=2, ensure_ascii=False) + '\n')
 
 
 def selftest():

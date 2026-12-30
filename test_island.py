@@ -17,7 +17,7 @@ threading.Thread(target=srv.serve_forever, daemon=True).start()
 w = I.Island(ai)
 w.sound = False
 w.full.stop(); w.hover.stop()  # the real mouse and other windows must not affect the test
-w.looking = lambda: False
+w.looking = lambda src: False
 jumped = []; w.jump = jumped.append
 bridge.stop.connect(w.on_stop); bridge.stop_over.connect(w.on_stop_over)
 bridge.ai.connect(w.on_ai); bridge.ask.connect(w.on_ask); bridge.ask_over.connect(w.on_ask_over)
@@ -214,10 +214,10 @@ out = json.loads(c.body)['hookSpecificOutput']
 assert out['permissionDecision'] == 'allow' and out['updatedInput']['questions'] == Q
 assert out['updatedInput']['answers'] == {'Which database should the app use?': 'Postgres', 'Dark mode?': 'Yes'}
 c = question([{**Q[0], 'question': 'long ' * 400}]); c.join(20); assert c.body == b'' and not w.asks  # would not fit
-c = question(Q); w.looking = lambda: True; w._sense(); c.join(20)  # the user opened Claude: let it ask there
+c = question(Q); w.looking = lambda src: True; w._sense(); c.join(20)  # the user opened Claude: let it ask there
 assert c.body == b'' and not w.asks
 c = question(Q); c.join(20); assert c.body == b'' and not w.asks
-w.looking = lambda: False; w.flash = None
+w.looking = lambda src: False; w.flash = None
 hook('SessionEnd', sid='dddddddd1')
 
 # ---------------- live pill, split bubble, lyrics ----------------
@@ -231,7 +231,7 @@ g.setColorAt(0, QColor('#ff5a3c')); g.setColorAt(1, QColor('#3b0f4a')); cp.fillR
 
 def play(playing=True):
     w.on_media({'title': 'Test Song', 'artist': 'Nobody', 'app': 'Player', 'playing': playing, 'pos': 30.0, 'dur': 200.0,
-                'art': b'x', 'session': None})
+                'art': b'x'})
     w.pm_art, w.accent = QPixmap.fromImage(cover), QColor('#ff8a5c')
     spin(0.8)
 
@@ -416,7 +416,7 @@ w.open_chat('claude:dddddddd'); spin(0.5); box.field.sent.emit('yes'); c.join(20
 c = stop('Deleted.'); w._sense(); assert w.isVisible() and w.cur['title'] == 'Claude answered', 'the answer to a reply from the island'
 w.cur = None; w.refresh(); w._sense(); assert not w.isVisible()
 c = stop('And the thumbnail?'); w._sense(); w.open_chat('claude:dddddddd'); spin(0.3); w.seen(box.src); w.close_chat(); w.cur = None; w._sense(); assert not w.isVisible(), 'closed with the cross: seen'
-w.looking = lambda: True; c = stop('Really?'); assert w.wanted(); w.stops['claude:dddddddd'].t -= 6; w._sense(); assert not w.wanted(); w.looking = lambda: False
+w.looking = lambda src: True; c = stop('Really?'); assert w.wanted(); w.stops['claude:dddddddd'].t -= 6; w._sense(); assert not w.wanted(); w.looking = lambda src: False
 I.screen_state = real; w._fullscreen = lambda: None; w.show(); w.film = False; w.cur = None
 for sid in ('dddddddd1', 'eeeeeeee1'):
     hook('SessionEnd', sid=sid)
@@ -430,6 +430,80 @@ w.close_chat(); spin(0.5); assert w.mode == 'ask' and 'typed' not in box.talks
 click('type'); box.field.setPlainText('dark crimson'); box.field.sent.emit('dark crimson'); spin(0.5); assert w.mode == 'ask' and c.is_alive()
 click('opt:0'); c.join(20); assert json.loads(c.body)['hookSpecificOutput']['updatedInput']['answers'] == {'Which colour?': 'dark crimson', 'Sure?': 'Yes'}
 hook('SessionEnd', sid='dddddddd1'); w.refresh(); spin(0.5)
+
+# ---------------- the other agents, each through its real hook command in its own shell ----------------
+import agents
+
+
+def agent(key, ev, body):
+    """Run the hooks this agent would run for this event."""
+    h = agents.hooks(key)[ev][0]; h = h['hooks'][0] if 'hooks' in h else h
+    line = h['command'].replace(str(I.PORT), str(port)) if 'command' in h and 'args' not in h else None
+    if not line:
+        run = [h.get('exec') or h['command']] + [a.replace(str(I.PORT), str(port)) for a in h['args']]
+    elif key in ('gemini', 'cursor'):
+        run = ['powershell.exe', '-NoProfile', '-Command', line]
+    else:
+        run = line if key == 'hermes' else 'cmd.exe /C ' + line
+    p = subprocess.Popen(run, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    p.stdin.write(json.dumps(body, ensure_ascii=False).encode()); p.stdin.close()
+    return p
+
+
+def over(p):
+    until(lambda: p.poll() is not None); spin(0.1); assert not p.stderr.read()
+    return json.loads(p.stdout.read())
+
+
+CHATS = {  # what each agent sends: a prompt, a step, the end of its turn with a question
+    'codex': [('UserPromptSubmit', {'prompt': 'fix it'}), ('PreToolUse', {'tool_name': 'Bash', 'tool_input': {'command': 'npm test'}}), ('Stop', {'last_assistant_message': 'Grün. Ship it?'})],
+    'qwen': [('UserPromptSubmit', {'prompt': 'fix it'}), ('PreToolUse', {'tool_name': 'run_shell_command', 'tool_input': {'command': 'npm test'}}), ('Stop', {'last_assistant_message': 'Grün. Ship it?'})],
+    'gemini': [('BeforeAgent', {'prompt': 'fix it'}), ('BeforeTool', {'tool_name': 'run_shell_command', 'tool_input': {'command': 'npm test'}}), ('AfterAgent', {'prompt_response': 'Grün. Ship it?'})],
+    'cursor': [('beforeSubmitPrompt', {'prompt': 'fix it'}), ('postToolUse', {'tool_name': 'Shell'}), ('afterAgentResponse', {'text': 'Grün. Ship it?'}), ('stop', {'status': 'completed'})],
+    'antigravity': [('PreInvocation', {'lastUserInput': 'fix it', 'invocationNum': 0}), ('PreToolUse', {'toolCall': {'name': 'run_command', 'args': {'CommandLine': 'npm test'}}}), ('Stop', {})],
+    'droid': [('UserPromptSubmit', {'prompt': 'fix it'}), ('PreToolUse', {'tool_name': 'Execute', 'tool_input': {'command': 'npm test'}}), ('Stop', {})],
+    'copilot': [('UserPromptSubmit', {'prompt': 'fix it'}), ('PostToolUse', {'tool_name': 'powershell'}), ('Stop', {})],
+}
+agents.HOME = I.Path(tmp).resolve()  # for those that only name their record
+for key, folder in (('antigravity', '.gemini'), ('droid', '.factory'), ('copilot', '.copilot')):
+    rec = agents.HOME / folder / 'chat.jsonl'; rec.parent.mkdir()
+    rec.write_text(json.dumps({'type': 'PLANNER_RESPONSE', 'content': 'Grün. Ship it?'} if key == 'antigravity' else {'type': 'assistant.message', 'data': {'content': 'Grün. Ship it?'}} if key == 'copilot'
+                              else {'type': 'message', 'message': {'role': 'assistant', 'content': [{'type': 'text', 'text': 'Grün. Ship it?'}]}}, ensure_ascii=False), 'utf-8')
+    CHATS[key][-1][1]['transcriptPath' if key == 'antigravity' else 'transcript_path'] = str(rec)
+for key, events in CHATS.items():
+    name, src = agents.AGENTS[key].name, f'{key}:12345678'
+    def base(ev, more):
+        ids = {'conversationId': 'x-12345678', 'hookEventName': ev, 'workspacePaths': [r'C:\Code\shop']} if key == 'antigravity' else \
+              {'conversation_id': 'x-12345678', 'hook_event_name': ev, 'workspace_roots': ['/c:/Code/shop']} if key == 'cursor' else {'session_id': 'x-12345678', 'hook_event_name': ev, 'cwd': r'C:\Code\shop'}
+        return {**ids, **more}
+    for ev, more in events[:-1]:
+        assert over(agent(key, ev, base(ev, more))) == {}, key
+        if ev in ('PreToolUse', 'BeforeTool'):
+            assert ai.state.src[src][0] == 'working' and ai.state.src[src][3] == 'npm test', (key, ai.state.src)
+    p = agent(key, events[-1][0], base(*events[-1])); until(lambda: src in w.stops); spin(0.6)
+    assert w.mode == 'notif' and w.cur['title'] == f'{name} asks you' and w.cur['body'] == 'Grün. Ship it?', (key, w.cur)
+    w.click(w.r.center()); spin(0.7); assert w.mode == 'chat' and box.name.text() == name and box.field.placeholderText() == f'Reply to {name}'
+    assert box.talk.msgs == [['me', 'fix it'], ['ai', 'Grün. Ship it?']], (key, box.talk.msgs); both(f'agent_{key}')
+    box.field.sent.emit('jä, ship it'); said = over(p); assert (said.get('reason') or said['followup_message']).endswith('jä, ship it'), (key, said)
+    assert ai.state.src[src][0] == 'working' and box.talk.msgs[-1] == ['me', 'jä, ship it']; w.close_chat()
+    p = agent(key, events[-1][0], base(*events[-1])); until(lambda: src in w.stops)  # the user goes to its own window: it may stop at once
+    w.looking = lambda s: True; w._sense(); assert over(p) == {} and not w.stops and ai.state.src[src][0] in ('idle', 'done'), key; w.looking = lambda s: False
+    ai.set(src, 'end'); w.box.forget(src); agents.LOG.pop(src); w.cur, w.queue = None, []; w.refresh(); spin(0.3)
+
+# Allow and Deny for the agents that ask a hook first; at its own window it asks there
+for key in ('codex', 'qwen'):
+    body = {'session_id': 'x-12345678', 'hook_event_name': 'PermissionRequest', 'cwd': r'C:\Code\shop', 'tool_name': 'Bash', 'tool_input': {'command': 'git push'}}
+    p = agent(key, 'PermissionRequest', body); until(lambda: w.asks); spin(0.6); shot(f'ask_{key}'); click('allow'); assert over(p)['hookSpecificOutput']['decision'] == {'behavior': 'allow'}
+    p = agent(key, 'PermissionRequest', body); until(lambda: w.asks); w.looking = lambda s: True; w._sense(); until(lambda: p.poll() is not None); assert not p.stdout.read(); w.looking = lambda s: False
+    ai.set(f'{key}:12345678', 'end')
+# Hermes takes no reply from a hook: its light turns red and a click opens its window
+assert over(agent('hermes', 'post_llm_call', {'session_id': 'x-12345678', 'hook_event_name': 'post_llm_call', 'extra': {'user_message': 'hi', 'assistant_response': 'Which one?'}})) == {}
+assert ai.state.src['hermes:12345678'][0] == 'attention' and w.cur['title'] == 'Hermes needs you' and w.cur['body'] == 'Which one?' and w.mode == 'notif'; spin(0.6)
+w.click(w.r.center()); assert jumped[-1] == 'Hermes'; ai.set('hermes:12345678', 'end'); w.cur, w.queue = None, []
+# an agent that a script runs is never kept waiting
+real, I.extras.host = I.extras.host, lambda port, who: (set(), True)
+assert over(agent('codex', 'Stop', {'session_id': 'script-1', 'hook_event_name': 'Stop', 'last_assistant_message': 'Ship it?'})) == {} and not w.stops and ai.state.src['codex:script-1'][0] == 'idle' and not w.cur
+I.extras.host = real; ai.set('codex:script-1', 'end'); I.agents.LOG.clear(); w.refresh(); spin(0.5)
 
 # ---------------- every shape fits its window, in both directions ----------------
 w.files = [{'paths': ['x'], 'name': 'x', 'pm': QPixmap(10, 10)}]

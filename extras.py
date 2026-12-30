@@ -71,6 +71,27 @@ def find_lyrics(title, artist, dur):
         return []
 
 
+SCRIPTED = {'exec', 'e', '-p', '--print', '--prompt', '-z', '--oneshot'}  # how agents are told to do one job without a chat
+
+
+def host(port, who):
+    """(names of the programs above the hook that is calling from this port, True if a script runs the agent and nobody chats with it)"""
+    names, alone = set(), False
+    try:
+        pid = next(c.pid for c in psutil.net_connections('tcp4') if c.pid and c.laddr and c.laddr.port == port)
+        for p in [(me := psutil.Process(pid)), *me.parents()]:
+            name = p.name().lower()
+            if name in ('explorer.exe', 'svchost.exe', 'services.exe'):
+                break
+            names.add(name)
+            args = p.cmdline()
+            if any({'antigravity': 'agy'}.get(who, who) in re.split(r'[\\/]', a.lower())[-1] or f'{who}-' in a.lower() for a in args[:2]):
+                alone = alone or not SCRIPTED.isdisjoint(args[1:])
+    except (StopIteration, OSError, psutil.Error):
+        pass
+    return names - {'curl.exe'}, alone
+
+
 def jump(exes):
     """Bring the most recently used window of one of these programs to the front."""
     found = []
