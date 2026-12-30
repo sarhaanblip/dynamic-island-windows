@@ -22,6 +22,19 @@ import island as I
 
 app = QApplication.instance() or QApplication(sys.argv)
 I.QTimer.singleShot = lambda ms, f: Clock.later.append((Clock.t + ms / 1000, f))
+AGENT = 'Your AI agent'  # the films are about any of them
+
+
+def nameless():
+    """Call the agent AGENT instead of Claude."""
+    draw, step = I.text, I.ChatBox.show_step
+    small = lambda s: s.replace(' ' + AGENT, ' y' + AGENT[1:])
+    I.NAMES['claude'] = AGENT
+    I.text = lambda p, rect, s, *a, **k: draw(p, rect, small(s), *a, **k)
+
+    def show_step(box):
+        step(box); box.field.setPlaceholderText(small(box.field.placeholderText())); box.open.setText(small(box.open.text()))
+    I.ChatBox.show_step = show_step
 
 
 class Stage:
@@ -54,8 +67,8 @@ class Stage:
 
     def stop(self, words, sid='a', chat='Checkout fix', before=()):
         """Claude finished its turn; before = the chat up to there."""
-        s = I.Stop({'session_id': sid, 'last_assistant_message': words}); I.RECORDS[s.src] = ('C:/shop', '')
-        t = self.w.box.talks.setdefault(s.src, I.Talk('C:/shop'))
+        s = I.Stop({'agent': 'claude', 'session_id': sid, 'last_assistant_message': words}); I.RECORDS[s.src] = ('C:/shop', '')
+        t = self.w.box.talks.setdefault(s.src, I.Talk('C:/shop', '', I.label(s.src)))
 
         def load():  # the real one reads the chat from Claude Code's files
             t.title, t.msgs = chat, t.msgs or list(before)
@@ -66,7 +79,7 @@ class Stage:
         return s
 
     def ask(self, tool, sid='a', **inp):
-        a = I.Ask({'session_id': sid, 'cwd': 'C:/shop', 'tool_name': tool, 'tool_input': inp}); self.w.on_ask(a)
+        a = I.Ask({'agent': 'claude', 'session_id': sid, 'cwd': 'C:/shop', 'tool_name': tool, 'tool_input': inp}); self.w.on_ask(a)
         return a
 
     # --- everything else it can show ---
@@ -80,7 +93,7 @@ class Stage:
     def agents(self):
         for sid, what in (('b', 'Editing checkout.tsx'), ('c', 'Running the tests')):
             self.hook('PreToolUse', sid=sid, tool_name='Bash', tool_input={'command': 'x', 'description': what})
-        self.ai.set('chatgpt', 'done', quiet=True); self.ai.set('antigravity', 'idle', quiet=True)
+        self.ai.set('codex:a', 'done', quiet=True); self.ai.set('gemini:a', 'idle', quiet=True)
 
     def spot(self, name=None):
         """Middle of a button (or of the pill), in the island's own pixels."""
@@ -261,7 +274,7 @@ def icon(out, sizes=(256, 64, 48, 32, 24, 16)):
 
 
 if __name__ == '__main__':
-    features(HERE / 'features.png')
+    features(HERE / 'features.png'); nameless()
     if len(sys.argv) > 1:
         make(HERE / 'demo.png' if len(sys.argv) < 3 else sys.argv[2], only=float(sys.argv[1]))
     else:
