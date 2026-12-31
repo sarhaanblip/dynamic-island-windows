@@ -2,6 +2,8 @@
 
 [Website](https://dynamic-island-for-windows.pages.dev/) · [Download for Windows](https://dynamic-island-for-windows.pages.dev/DynamicIslandSetup.exe)
 
+https://github.com/user-attachments/assets/eab1a068-f287-42c2-9d32-fddcf6698534
+
 **Your AI agent stops and asks you something. You are watching a film. You answer from the top of your screen, and the film never stops.**
 
 ![An AI agent asks a question while a film plays, the answer is typed on the island, a command is allowed with one click](docs/demo.gif)
