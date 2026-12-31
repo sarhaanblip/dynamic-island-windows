@@ -49,6 +49,8 @@ for folder in ('shiboken6', 'psutil', 'winrt', *(d.name for d in PKG.glob('*.dis
             add(p, P + p.relative_to(PKG).as_posix())
 add(PKG / 'typing_extensions.py', P + 'typing_extensions.py')
 add(PY / 'LICENSE.txt', 'licenses/Python.txt')
+for p in (ROOT / 'setup/licenses').iterdir():  # Qt and PySide6 are LGPL 3: its text has to come with them
+    add(p, f'licenses/{p.name}')
 
 home = str(Path.home()).lower()
 for name, data in files.items():
