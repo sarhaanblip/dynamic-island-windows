@@ -1,5 +1,7 @@
 # Dynamic Island for Windows
 
+[Website](https://dynamic-island-for-windows.pages.dev/) · [Download for Windows](https://dynamic-island-for-windows.pages.dev/DynamicIslandSetup.exe)
+
 **Your AI agent stops and asks you something. You are watching a film. You answer from the top of your screen, and the film never stops.**
 
 ![An AI agent asks a question while a film plays, the answer is typed on the island, a command is allowed with one click](docs/demo.gif)
@@ -10,7 +12,7 @@ It finds the agents on your PC and connects to them by itself: **Claude Code, Co
 
 ## Install
 
-**Download it.** [DynamicIslandSetup.exe](https://github.com/sarhaanblip/dynamic-island-windows/releases/latest/download/DynamicIslandSetup.exe) (22 MB) brings everything it needs, also Python. Open it and click Install. It is not signed, so Windows may warn you the first time: click **More info**, then **Run anyway**.
+**Download it.** [DynamicIslandSetup.exe](https://dynamic-island-for-windows.pages.dev/DynamicIslandSetup.exe) (22 MB) brings everything it needs, also Python. Open it and click Install. It is not signed, so Windows may warn you the first time: click **More info**, then **Run anyway**.
 
 **Or let your AI do it.** Paste this into any AI agent that can run commands on your PC:
 
