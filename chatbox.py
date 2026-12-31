@@ -9,12 +9,12 @@ from PySide6.QtGui import (QBrush, QColor, QDesktopServices, QFontMetrics, QKeyS
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QTextBrowser, QVBoxLayout, QWidget
 
 STYLE = '''
-* { font-family: "Segoe UI Variable Display"; font-size: 14px; color: #f2f2f4; border: none; background: transparent; outline: none; }
+* { font-family: "Segoe UI Variable Display", "Segoe UI"; font-size: 14px; color: #f2f2f4; border: none; background: transparent; outline: none; }
 #box { background: #000000; }
 QPushButton { color: #96969b; font-size: 12px; padding: 4px 8px; border-radius: 8px; }
 QPushButton:hover, QPushButton:focus { color: #ffffff; background: #1f1f23; }
 QLabel { color: #96969b; font-size: 12px; padding-left: 8px; }
-QLabel#name { color: #ffffff; font-size: 14px; font-weight: 600; }
+QLabel#name { color: #ffffff; font-size: 14px; font-weight: 700; }
 QPlainTextEdit { background: #18181b; border: 1px solid #2c2c30; border-radius: 18px; padding: 5px 10px; selection-background-color: #a3322d; }
 QPlainTextEdit:focus { border-color: #5a5a62; }
 QTextBrowser { selection-background-color: #a3322d; }

@@ -15,9 +15,11 @@
         }
     }
 
+    if ([Environment]::OSVersion.Version.Build -lt 17763) { throw 'The island needs Windows 11, or Windows 10 version 1809 or newer.' }
+
     $python = Find-IslandPython
     if (-not $python) {
-        throw 'Python 3.11 or newer (64-bit) is needed. Install it with:  winget install Python.Python.3.12  then open a new PowerShell window and run this again.'
+        throw 'Python 3.11 or newer (64-bit) is needed. Install it with:  winget install Python.Python.3.12  (or from https://www.python.org/downloads/)  then open a new PowerShell window and run this again.'
     }
 
     # next to this script when it was downloaded with the code, else a folder of its own

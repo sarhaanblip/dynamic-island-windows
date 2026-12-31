@@ -1,8 +1,8 @@
-"""Small Windows helpers for the island: who is using the mic or camera, synced lyrics, bringing an app to the front.
+"""Small Windows helpers for the island: who is using the mic or camera, synced lyrics, bringing an app to the front, file icons.
 
 Self-check:  python extras.py
 """
-import bisect, ctypes, ctypes.wintypes as wt, json, re, urllib.parse, urllib.request, winreg
+import bisect, ctypes, ctypes.wintypes as wt, json, re, urllib.parse, urllib.request, uuid, winreg
 
 import psutil
 
@@ -116,6 +116,27 @@ def jump(exes):
     return bool(found)
 
 
+def give_back(limit=70 * 2**20):
+    """Hand Windows the memory that only starting up, a chat or a file icon needed. What is used again comes back by itself."""
+    if psutil.Process().memory_info().rss > limit:
+        k32 = ctypes.windll.kernel32
+        k32.GetCurrentProcess.restype = wt.HANDLE
+        k32.SetProcessWorkingSetSize(wt.HANDLE(k32.GetCurrentProcess()), ctypes.c_size_t(-1), ctypes.c_size_t(-1))
+
+
+class FileInfo(ctypes.Structure):
+    _fields_ = [('hIcon', wt.HICON), ('iIcon', ctypes.c_int), ('attributes', wt.DWORD), ('name', wt.WCHAR * 260), ('type', wt.WCHAR * 80)]
+
+
+def file_icon(path):
+    """The 48 px icon Windows shows for a file, as a handle to destroy after use. Qt's own way loads 7 MB more of Explorer."""
+    shell, comctl, info, images = ctypes.windll.shell32, ctypes.windll.comctl32, FileInfo(), ctypes.c_void_p()
+    shell.SHGetFileInfoW(path, 0, ctypes.byref(info), ctypes.sizeof(info), 0x4000)  # its number in Windows' list of icons
+    shell.SHGetImageList(2, uuid.UUID('46EB5926-582E-4017-9FDF-E8998DAA0950').bytes_le, ctypes.byref(images))
+    comctl.ImageList_GetIcon.restype = wt.HICON
+    return comctl.ImageList_GetIcon(images, info.iIcon, 1)
+
+
 def selftest():
     assert app_name('C:#Program Files#Google#chrome.exe') == 'Chrome'
     assert app_name('Microsoft.WindowsCamera_8wekyb3d8bbwe') == 'WindowsCamera'
@@ -125,6 +146,8 @@ def selftest():
     assert line_at([], 3) == (0.0, '')
     assert isinstance(in_use('microphone'), list) and in_use('no such thing') == []
     assert jump({'no-such-program.exe'}) is False
+    assert u32.DestroyIcon(wt.HICON(file_icon(__file__)))
+    before = psutil.Process().memory_info().rss; give_back(0); assert psutil.Process().memory_info().rss < before / 2
     print('extras ok')
 
 

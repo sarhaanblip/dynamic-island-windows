@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 import island as I
 
-app = QApplication([])
+app = QApplication(I.QT_ARGS)
 bridge, ai = I.Bridge(), I.AI()
 srv = I.Server(('127.0.0.1', 0), I.http_handler(bridge))
 port = srv.server_port

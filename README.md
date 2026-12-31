@@ -16,7 +16,7 @@ It finds the agents on your PC and connects to them by itself: **Claude Code, Co
 Install this on my PC: https://github.com/sarhaanblip/dynamic-island-windows
 ```
 
-**Or do it yourself.** You need Windows 11 and [Python 3.11 or newer](https://www.python.org/downloads/). Windows 10 may work too, but nobody has tested it yet. In PowerShell:
+**Or do it yourself.** You need Windows 11, or Windows 10 version 1809 or newer, and [Python 3.11 or newer](https://www.python.org/downloads/). It is built for Windows 10 too, but nobody has run it on a real Windows 10 PC yet. In PowerShell:
 
 ```powershell
 irm https://raw.githubusercontent.com/sarhaanblip/dynamic-island-windows/main/install.ps1 | iex
@@ -36,7 +36,7 @@ Already downloaded the code? `powershell -ExecutionPolicy Bypass -File install.p
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/sarhaanblip/dynamic-island-windows/main/install.ps1 | iex"
    ```
-3. If it says that Python is missing, ask the user, run `winget install Python.Python.3.12`, open a new shell and repeat step 2.
+3. If it says that Python is missing, ask the user, run `winget install Python.Python.3.12` (no winget on an older Windows 10: get it from python.org), open a new shell and repeat step 2.
 4. Check it: `curl.exe http://127.0.0.1:47823/status` answers when the island is running.
 
 </details>
@@ -81,7 +81,7 @@ Already downloaded the code? `powershell -ExecutionPolicy Bypass -File install.p
 - A reply from the island reaches the agent marked as an automatic message. For normal answers that makes no difference. For risky steps it may still ask you to confirm in its own window. The Allow / Deny card and the button questions are official approvals and always count.
 - The island listens on `127.0.0.1:47823`, for this PC only, and refuses requests from web pages. Any other program you run could talk to it, as it could to any local tool.
 - Nothing is collected or uploaded. The only thing it ever contacts is [lrclib.net](https://lrclib.net), and only if you turn on lyrics: it sends the title and the artist.
-- It uses about 140 MB of memory and 5% of one core while a light pulses (measured on an older laptop), less when idle.
+- It uses less than 100 MB of memory (Task Manager shows about 40) and 5% of one core while a light pulses (measured on an older laptop), less when idle.
 
 ## Connect anything else
 

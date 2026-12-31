@@ -169,11 +169,11 @@ if __name__ == '__main__' and len(sys.argv) > 1:
     sys.exit()
 
 import psutil
-from PySide6.QtCore import (Qt, QObject, Signal, QTimer, QRect, QRectF, QPointF, QPoint, QSettings, QFileInfo, QMimeData, QSize, QUrl,
+from PySide6.QtCore import (Qt, QObject, Signal, QTimer, QRect, QRectF, QPointF, QPoint, QSettings, QMimeData, QSize, QUrl,
                             QVariantAnimation, QEasingCurve)
 from PySide6.QtGui import (QPainter, QColor, QPainterPath, QFont, QFontMetrics, QImage, QPixmap, QBrush, QDesktopServices, QDrag, QImageReader,
                            QCursor, QIcon, QRadialGradient, QPen, QGuiApplication)
-from PySide6.QtWidgets import QApplication, QFileIconProvider, QWidget, QSystemTrayIcon, QMenu
+from PySide6.QtWidgets import QApplication, QWidget, QSystemTrayIcon, QMenu
 from winrt.windows.ui.notifications.management import UserNotificationListener, UserNotificationListenerAccessStatus
 from winrt.windows.ui.notifications import NotificationKinds, KnownNotificationBindings
 from winrt.windows.media.control import (GlobalSystemMediaTransportControlsSessionManager as MediaManager,
@@ -215,13 +215,15 @@ def C(hexs, a=255):
     c = QColor(hexs); c.setAlpha(a); return c
 
 
+# Qt's other way to read fonts opens every font on the PC for one missing letter, which costs 46 MB
+QT_ARGS = ['', '-platform', 'windows:fontengine=gdi']
+UI_FONT, ICON_FONT = ['Segoe UI Variable Display', 'Segoe UI'], ['Segoe Fluent Icons', 'Segoe MDL2 Assets']  # Windows 11, Windows 10
+
+
 def font(px, bold=False):
-    f = QFont('Segoe UI Variable Display'); f.setPixelSize(px)
-    f.setWeight(QFont.DemiBold if bold else QFont.Normal)
+    f = QFont(UI_FONT); f.setPixelSize(px)
+    f.setWeight(QFont.Bold if bold else QFont.Normal)
     return f
-
-
-ICON_FONT = 'Segoe Fluent Icons'
 
 
 # ---------------- background: WinRT pollers + local HTTP ----------------
@@ -596,7 +598,10 @@ def file_icon(path):
         pm = QPixmap.fromImage(rd.read())
         if not pm.isNull():
             return pm
-    return QFileIconProvider().icon(QFileInfo(path)).pixmap(48, 48)
+    icon = extras.file_icon(path)
+    pm = QPixmap.fromImage(QImage.fromHICON(icon)) if icon else QPixmap()
+    u32.DestroyIcon(wt.HICON(icon))
+    return pm
 
 
 def fmt(s):
@@ -920,6 +925,8 @@ class Island(QWidget):
             if d['art']:
                 img = QImage.fromData(d['art'])
                 if not img.isNull():
+                    if img.width() > 400:  # shown at 200 at most; some players send 1200, which is 6 MB
+                        img = img.scaledToWidth(400, Qt.SmoothTransformation)
                     self.pm_art = QPixmap.fromImage(img)
                     a = img.scaled(1, 1, Qt.IgnoreAspectRatio, Qt.SmoothTransformation).pixelColor(0, 0)
                     self.accent = a.lighter(170) if a.lightness() < 110 else a
@@ -1771,7 +1778,7 @@ def main():
     if not sys.stderr:  # pythonw has none, so a crash would leave no trace
         sys.stderr = open(Path(__file__).with_name('island_log.txt'), 'a', buffering=1, encoding='utf-8')
     faulthandler.enable()
-    app = QApplication(sys.argv)
+    app = QApplication(QT_ARGS)
     app.setQuitOnLastWindowClosed(False)
     bridge, ai = Bridge(), AI()
     try:
@@ -1826,6 +1833,7 @@ def main():
     link.triggered.connect(lambda on: (island.cfg.setValue('link', on), link_agents()))
     every = QTimer(app); every.setInterval(60_000); every.timeout.connect(lambda: link.isChecked() and link_agents()); every.start()
     QTimer.singleShot(2000, link_agents)
+    every.timeout.connect(extras.give_back); QTimer.singleShot(15_000, extras.give_back)
 
     snd = menu.addAction('Sound when an agent needs you'); snd.setCheckable(True); snd.setChecked(island.sound)
 
