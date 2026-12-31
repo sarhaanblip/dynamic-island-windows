@@ -4,7 +4,7 @@ Run:  pythonw island.py        Self-check:  python island.py --selftest
 AI agents report through their hooks, which the island adds by itself: claude_link.py for Claude Code, agents.py for the others.
 Anything else can use GET http://127.0.0.1:47823/set/<source>/<working|attention|done|idle|end>
 """
-import sys, os, re, json, time, math, asyncio, faulthandler, threading, select, socket, urllib.request, winreg, winsound, ctypes, ctypes.wintypes as wt
+import sys, os, re, json, time, math, asyncio, faulthandler, threading, select, socket, subprocess, urllib.request, winreg, winsound, ctypes, ctypes.wintypes as wt
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -147,19 +147,21 @@ def selftest():
 
 
 def autostart(on=None):
-    """Start with Windows: True / False changes it, None only looks. Returns whether it is on."""
-    name = 'DynamicIsland'
-    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, r'Software\Microsoft\Windows\CurrentVersion\Run', 0,
-                            winreg.KEY_READ | winreg.KEY_WRITE) as key:
-        if on:
-            exe = Path(sys.executable).with_name('pythonw.exe')
-            winreg.SetValueEx(key, name, 0, winreg.REG_SZ, f'"{exe}" "{Path(__file__).resolve()}"')
-        try:
-            if on is False:
-                winreg.DeleteValue(key, name)
-            return bool(winreg.QueryValueEx(key, name))
-        except FileNotFoundError:
-            return False
+    """Start with Windows: True / False changes it, None only looks. Returns whether it is on.
+    A link in the Startup folder, because an AI app that runs the installer may write to a registry copy that Windows never reads."""
+    here = Path(__file__).resolve().parent
+    link = Path(os.environ['APPDATA'], r'Microsoft\Windows\Start Menu\Programs\Startup\Dynamic Island.lnk')
+    if on and not (link.exists() and str(here / '.venv').encode('utf-16-le') in link.read_bytes()):
+        subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(here / 'shortcut.ps1'), 'Startup'],
+                       creationflags=subprocess.CREATE_NO_WINDOW)
+    if on is False:
+        link.unlink(missing_ok=True)
+    try:  # older versions used the registry
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r'Software\Microsoft\Windows\CurrentVersion\Run', 0, winreg.KEY_WRITE) as key:
+            winreg.DeleteValue(key, 'DynamicIsland')
+    except OSError:
+        pass
+    return link.exists()
 
 
 if __name__ == '__main__' and len(sys.argv) > 1:

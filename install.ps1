@@ -23,7 +23,7 @@
     # next to this script when it was downloaded with the code, else a folder of its own
     $dir = $PSScriptRoot
     $download = -not $dir -or -not (Test-Path -LiteralPath "$dir\island.py")
-    if ($download) { $dir = "$env:LOCALAPPDATA\Programs\DynamicIsland" }
+    if ($download) { $dir = "$env:USERPROFILE\DynamicIsland" }  # not AppData: some AI apps get a private copy of that
 
     # a running copy from this folder keeps its files locked, so an update has to close it
     Get-CimInstance Win32_Process -Filter "Name like 'python%'" |

@@ -10,7 +10,13 @@ It finds the agents on your PC and connects to them by itself: **Claude Code, Co
 
 ## Install
 
-You need Windows 11 and [Python 3.11 or newer](https://www.python.org/downloads/). Windows 10 may work too, but nobody has tested it yet. In PowerShell:
+**Let your AI do it.** Paste this into any AI agent that can run commands on your PC:
+
+```text
+Install this on my PC: https://github.com/sarhaanblip/dynamic-island-windows
+```
+
+**Or do it yourself.** You need Windows 11 and [Python 3.11 or newer](https://www.python.org/downloads/). Windows 10 may work too, but nobody has tested it yet. In PowerShell:
 
 ```powershell
 irm https://raw.githubusercontent.com/sarhaanblip/dynamic-island-windows/main/install.ps1 | iex
@@ -18,9 +24,22 @@ irm https://raw.githubusercontent.com/sarhaanblip/dynamic-island-windows/main/in
 
 That is all. It is at the top of your screen now, starts with Windows every time, and has an icon on your desktop. Run the same line again to update.
 
-It lives in its own folder (`%LOCALAPPDATA%\Programs\DynamicIsland`). To connect, it adds its hooks to the settings of each agent it finds, next to your own hooks, and keeps a backup of every file it changes. You can switch that off with a right-click on its icon near the clock.
+It lives in its own folder (`DynamicIsland` in your user folder). To connect, it adds its hooks to the settings of each agent it finds, next to your own hooks, and keeps a backup of every file it changes. You can switch that off with a right-click on its icon near the clock.
 
 Already downloaded the code? `powershell -ExecutionPolicy Bypass -File install.ps1` sets it up right where it is.
+
+<details>
+<summary>Notes for the AI agent that installs it</summary>
+
+1. Tell the user what will happen: it gets its own folder, starts with Windows, puts an icon on the desktop, and adds hooks to the settings of the AI agents it finds (with backups). Go on when they agree.
+2. Run this. It asks nothing and needs no administrator rights:
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/sarhaanblip/dynamic-island-windows/main/install.ps1 | iex"
+   ```
+3. If it says that Python is missing, ask the user, run `winget install Python.Python.3.12`, open a new shell and repeat step 2.
+4. Check it: `curl.exe http://127.0.0.1:47823/status` answers when the island is running.
+
+</details>
 
 ## What it does with your AI agents
 
