@@ -10,19 +10,23 @@ It finds the agents on your PC and connects to them by itself: **Claude Code, Co
 
 ## Install
 
-**Let your AI do it.** Paste this into any AI agent that can run commands on your PC:
+**Download it.** [DynamicIslandSetup.exe](https://github.com/sarhaanblip/dynamic-island-windows/releases/latest/download/DynamicIslandSetup.exe) (22 MB) brings everything it needs, also Python. Open it and click Install. It is not signed, so Windows may warn you the first time: click **More info**, then **Run anyway**.
+
+**Or let your AI do it.** Paste this into any AI agent that can run commands on your PC:
 
 ```text
 Install this on my PC: https://github.com/sarhaanblip/dynamic-island-windows
 ```
 
-**Or do it yourself.** You need Windows 11, or Windows 10 version 1809 or newer, and [Python 3.11 or newer](https://www.python.org/downloads/). It is built for Windows 10 too, but nobody has run it on a real Windows 10 PC yet. In PowerShell:
+**Or use one line.** For this one you need [Python 3.11 or newer](https://www.python.org/downloads/). In PowerShell:
 
 ```powershell
 irm https://raw.githubusercontent.com/sarhaanblip/dynamic-island-windows/main/install.ps1 | iex
 ```
 
-That is all. It is at the top of your screen now, starts with Windows every time, and has an icon on your desktop. Run the same line again to update.
+It needs 64-bit Windows 11, or Windows 10 version 1809 or newer. It is built for Windows 10 too, but nobody has run it on a real Windows 10 PC yet.
+
+That is all. It is at the top of your screen now, starts with Windows every time, and has an icon on your desktop. Run the same line or a newer installer again to update.
 
 It lives in its own folder (`DynamicIsland` in your user folder). To connect, it adds its hooks to the settings of each agent it finds, next to your own hooks, and keeps a backup of every file it changes. You can switch that off with a right-click on its icon near the clock.
 
@@ -95,11 +99,11 @@ Use `working`, `attention`, `done`, `idle` or `end`. If your tool has hooks like
 
 ## Uninstall
 
-Right-click the icon near the clock, untick **Connect my AI agents** and **Start with Windows**, choose **Quit**, then delete the folder and the desktop icon. Every settings file was backed up next to the original before it was changed.
+Settings > Apps > **Dynamic Island for Windows** > Uninstall. If you installed it without the exe, run `powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\DynamicIsland\uninstall.ps1"` instead. Both take its hooks out of your agents' settings first. Every settings file was backed up next to the original before it was changed.
 
 ## How it is built
 
-Python and PySide6, drawn by hand, no browser inside. No build step.
+Python and PySide6, drawn by hand, no browser inside. No build step, except for the exe: `.venv\Scripts\python setup\build.py` packs it with a small Python of its own.
 
 | File | What is in it |
 |---|---|
@@ -108,6 +112,7 @@ Python and PySide6, drawn by hand, no browser inside. No build step.
 | `claude_link.py` | everything about Claude Code's hooks |
 | `agents.py` | the other agents: their settings, their events, their way to take a reply |
 | `extras.py` | microphone, camera, lyrics, finding an agent's window |
+| `setup/` | the installer window, and the script that packs the exe |
 | `docs/demo.py` | draws the pictures above from the real code |
 
 Before you open a pull request, run the tests. They drive the real window over real HTTP:

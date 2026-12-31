@@ -164,8 +164,16 @@ def autostart(on=None):
     return link.exists()
 
 
+def remove():
+    """For uninstall.ps1: out of every agent's settings and out of the Startup folder. An error ends it with a code, so nothing is deleted then."""
+    for key, a in agents.AGENTS.items():
+        if agents.place(key, a)[0].exists():
+            agents.connect(key, False)
+    autostart(False)
+
+
 if __name__ == '__main__' and len(sys.argv) > 1:
-    {'--selftest': selftest, '--autostart': lambda: autostart(True)}[sys.argv[1]]()
+    {'--selftest': selftest, '--autostart': lambda: autostart(True), '--remove': remove}[sys.argv[1]]()
     sys.exit()
 
 import psutil
